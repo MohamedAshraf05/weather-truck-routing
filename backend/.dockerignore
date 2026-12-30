@@ -1,0 +1,21 @@
+# Local virtualenvs and caches
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.coverage
+htmlcov
+
+# Local runtime state and secrets (never bake these into an image)
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.sqlite3-journal
+staticfiles
+media
+
+# VCS metadata
+.git
+.gitignore

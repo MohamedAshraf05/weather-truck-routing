@@ -1,0 +1,1252 @@
+openapi: 3.0.3
+info:
+  title: Weather-Aware Truck Routing API
+  version: 1.0.0
+  description: |-
+    Backend API for the Weather-Aware Truck Routing platform.
+
+    Submit a trip (origin, destination, departure time and truck load weight) and the service generates up to three alternative routes from a routing provider, samples weather along each route at the truck's estimated arrival time at each checkpoint, classifies weather risk with the load-aware risk rules, aggregates risk-weighted miles and recommends the safest route using the documented lexicographic priority order.
+
+    All distances are in miles, durations in minutes/seconds, wind speed in mph, rain and snow intensity in inches/hour, load weight in pounds and timestamps are ISO 8601 in UTC.
+
+    **Error envelope**: every non-2xx response has the shape `{"error": {"code": "...", "message": "...", "details": {...}}}`.
+paths:
+  /api/v1/health/:
+    get:
+      operationId: v1_health_retrieve
+      description: Returns service health, database connectivity and whether the external
+        provider credentials are configured. Never exposes credentials.
+      summary: Health check
+      tags:
+      - Operations
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthCheck'
+          description: ''
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: ''
+  /api/v1/trips/:
+    get:
+      operationId: v1_trips_list
+      description: POST /api/v1/trips/ (analyze) and GET /api/v1/trips/ (history).
+      summary: List previously generated trips (paginated, newest first)
+      parameters:
+      - in: query
+        name: page
+        schema:
+          type: integer
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+      tags:
+      - Trips
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TripList'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: ''
+    post:
+      operationId: v1_trips_create
+      description: |-
+        Accepts origin and destination (address strings to geocode, or explicit `{latitude, longitude, label?}` coordinates), a timezone-aware departure time, the truck load weight in pounds and an optional checkpoint interval (10, 25 or 50 miles; default 25).
+
+        Synchronously: geocodes inputs, requests up to 3 alternative routes from the routing provider (never duplicating routes; provider limits are reported in `analysis_metadata.provider_limitations`), plans checkpoints along each route's geometry with interpolated ETAs, fetches hourly forecasts at the checkpoint ETAs, classifies wind/rain/snow risk using the PDF thresholds and load rules, aggregates distance-weighted risk miles, ranks routes lexicographically (Severe miles, High miles, average risk score, travel time) and persists everything.
+
+        An eager 0-48h corridor heatmap is built best-effort; a heatmap failure does not fail the trip and the heatmap is built lazily on first heatmap request.
+      summary: Submit a trip and generate the complete weather-aware route analysis
+      tags:
+      - Trips
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TripCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TripCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TripCreateRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Validation, geocoding or routing-request error.
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: API throttled.
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: External provider returned an invalid response.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: External provider rate limited, unavailable or not configured.
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: External provider timed out.
+  /api/v1/trips/{trip_id}/:
+    get:
+      operationId: v1_trips_retrieve
+      description: GET /api/v1/trips/{trip_id}/
+      summary: Retrieve a complete previously generated trip analysis
+      parameters:
+      - in: path
+        name: trip_id
+        schema:
+          type: string
+          format: uuid
+        description: Trip public UUID (returned as `id` when the trip was created).
+        required: true
+      tags:
+      - Trips
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripDetail'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Trip not found.
+  /api/v1/trips/{trip_id}/routes/:
+    get:
+      operationId: v1_trips_routes_list
+      description: GET /api/v1/trips/{trip_id}/routes/
+      summary: List route alternatives of a trip with risk summaries
+      parameters:
+      - in: path
+        name: trip_id
+        schema:
+          type: string
+          format: uuid
+        description: Trip public UUID (returned as `id` when the trip was created).
+        required: true
+      tags:
+      - Routes
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripRoutes'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Trip not found.
+  /api/v1/trips/{trip_id}/routes/{route_id}/:
+    get:
+      operationId: v1_trips_routes_retrieve
+      description: GET /api/v1/trips/{trip_id}/routes/{route_id}/
+      summary: Retrieve one route with geometry, polyline, checkpoints, weather and
+        risk summary
+      parameters:
+      - in: path
+        name: route_id
+        schema:
+          type: string
+          format: uuid
+        description: Route public UUID (returned as `id` in route objects).
+        required: true
+      - in: path
+        name: trip_id
+        schema:
+          type: string
+          format: uuid
+        description: Trip public UUID (returned as `id` when the trip was created).
+        required: true
+      tags:
+      - Routes
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteDetail'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Trip or route not found.
+  /api/v1/trips/{trip_id}/routes/{route_id}/checkpoints/:
+    get:
+      operationId: v1_trips_routes_checkpoints_retrieve
+      description: GET /api/v1/trips/{trip_id}/routes/{route_id}/checkpoints/
+      summary: List checkpoints of a route with ETA-matched weather and risk classification
+      parameters:
+      - in: path
+        name: route_id
+        schema:
+          type: string
+          format: uuid
+        description: Route public UUID (returned as `id` in route objects).
+        required: true
+      - in: path
+        name: trip_id
+        schema:
+          type: string
+          format: uuid
+        description: Trip public UUID (returned as `id` when the trip was created).
+        required: true
+      tags:
+      - Checkpoints
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteCheckpointsEnvelope'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Trip or route not found.
+  /api/v1/trips/{trip_id}/routes/{route_id}/risks/:
+    get:
+      operationId: v1_trips_routes_risks_retrieve
+      description: GET /api/v1/trips/{trip_id}/routes/{route_id}/risks/
+      summary: Retrieve the distance-weighted risk summary of a route
+      parameters:
+      - in: path
+        name: route_id
+        schema:
+          type: string
+          format: uuid
+        description: Route public UUID (returned as `id` in route objects).
+        required: true
+      - in: path
+        name: trip_id
+        schema:
+          type: string
+          format: uuid
+        description: Trip public UUID (returned as `id` when the trip was created).
+        required: true
+      tags:
+      - Risk
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteRiskEnvelope'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Trip or route not found.
+  /api/v1/trips/{trip_id}/recommendation/:
+    get:
+      operationId: v1_trips_recommendation_retrieve
+      description: Returns the recommended Route ID (or `null` when every route contains
+        No-Travel conditions, `status='no_safe_route'`), the deciding criterion, a
+        human-readable reason, the lexicographic criteria, per-route rankings and
+        comparisons against the recommended route.
+      summary: Retrieve the route recommendation and ranking explanation for a trip
+      parameters:
+      - in: path
+        name: trip_id
+        schema:
+          type: string
+          format: uuid
+        description: Trip public UUID (returned as `id` when the trip was created).
+        required: true
+      tags:
+      - Recommendation
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripRecommendationEnvelope'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Trip not found.
+  /api/v1/trips/{trip_id}/heatmap/:
+    get:
+      operationId: v1_trips_heatmap_retrieve
+      description: |-
+        Without `hour_offset`: returns every corridor cell with its full 0-48h series (wind/rain/snow values, availability, load-aware risk classification per hour). Cells are sampled along all routes at configurable spacing and lateral offsets (defaults: 25-mile spacing, +/-25 mile offsets), deduplicated and capped, and cached. Hours beyond the provider horizon are returned as `weather_status='unavailable'` with risk `no_travel` (no fabricated data).
+
+        With `hour_offset` (0-48): returns a single snapshot for `departure_time + hour_offset hours` with risk-level counts and per-cell risk.
+
+        The heatmap JSON shape is documented in the README (`GET /api/v1/trips/{id}/heatmap/`).
+      summary: Retrieve 0-48h corridor heatmap data (optionally for a selected hour
+        offset)
+      parameters:
+      - in: query
+        name: hour_offset
+        schema:
+          type: integer
+        description: Forecast hour offset from departure time (integer 0-48).
+      - in: path
+        name: trip_id
+        schema:
+          type: string
+          format: uuid
+        description: Trip public UUID (returned as `id` when the trip was created).
+        required: true
+      tags:
+      - Heatmap & Forecast
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Invalid hour_offset.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Trip not found.
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Weather provider error while building the heatmap.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Weather provider unavailable/rate limited.
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Weather provider timed out.
+  /api/v1/trips/{trip_id}/forecast/:
+    get:
+      operationId: v1_trips_forecast_retrieve
+      description: 'Requires `hour_offset` (integer 0-48). Returns the forecast snapshot
+        for `departure_time + hour_offset hours`: one entry per corridor cell with
+        matched forecast timestamp, weather values in canonical units (or null when
+        unavailable), load-aware risk classification and a summary count of cells
+        per risk level.'
+      summary: Retrieve the corridor forecast and risk classification for one hour
+        offset
+      parameters:
+      - in: query
+        name: hour_offset
+        schema:
+          type: integer
+        description: Forecast hour offset from departure time (integer 0-48).
+        required: true
+      - in: path
+        name: trip_id
+        schema:
+          type: string
+          format: uuid
+        description: Trip public UUID (returned as `id` when the trip was created).
+        required: true
+      tags:
+      - Heatmap & Forecast
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Missing or invalid hour_offset.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Trip not found.
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Weather provider error while building the heatmap.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Weather provider unavailable/rate limited.
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Weather provider timed out.
+  /api/schema/:
+    get:
+      operationId: schema_retrieve
+      description: |-
+        OpenApi3 schema for this API. Format can be selected via content negotiation.
+
+        - YAML: application/vnd.oai.openapi
+        - JSON: application/vnd.oai.openapi+json
+      parameters:
+      - in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - json
+          - yaml
+      - in: query
+        name: lang
+        schema:
+          type: string
+          enum:
+          - af
+          - ar
+          - ar-dz
+          - ast
+          - az
+          - be
+          - bg
+          - bn
+          - br
+          - bs
+          - ca
+          - ckb
+          - cs
+          - cy
+          - da
+          - de
+          - dsb
+          - el
+          - en
+          - en-au
+          - en-gb
+          - eo
+          - es
+          - es-ar
+          - es-co
+          - es-mx
+          - es-ni
+          - es-ve
+          - et
+          - eu
+          - fa
+          - fi
+          - fr
+          - fy
+          - ga
+          - gd
+          - gl
+          - he
+          - hi
+          - hr
+          - hsb
+          - hu
+          - hy
+          - ia
+          - id
+          - ig
+          - io
+          - is
+          - it
+          - ja
+          - ka
+          - kab
+          - kk
+          - km
+          - kn
+          - ko
+          - ky
+          - lb
+          - lt
+          - lv
+          - mk
+          - ml
+          - mn
+          - mr
+          - ms
+          - my
+          - nb
+          - ne
+          - nl
+          - nn
+          - os
+          - pa
+          - pl
+          - pt
+          - pt-br
+          - ro
+          - ru
+          - sk
+          - sl
+          - sq
+          - sr
+          - sr-latn
+          - sv
+          - sw
+          - ta
+          - te
+          - tg
+          - th
+          - tk
+          - tr
+          - tt
+          - udm
+          - uk
+          - ur
+          - uz
+          - vi
+          - zh-hans
+          - zh-hant
+      tags:
+      - schema
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/vnd.oai.openapi:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/yaml:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/vnd.oai.openapi+json:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+components:
+  schemas:
+    Checkpoint:
+      type: object
+      properties:
+        sequence:
+          type: integer
+        distance_from_origin_miles:
+          type: number
+          format: double
+        segment_length_miles:
+          type: number
+          format: double
+          description: Miles represented by this checkpoint in the distance-weighted
+            aggregation.
+        latitude:
+          type: number
+          format: double
+        longitude:
+          type: number
+          format: double
+        estimated_arrival_time:
+          type: string
+          format: date-time
+        is_destination:
+          type: boolean
+        weather:
+          allOf:
+          - $ref: '#/components/schemas/CheckpointWeather'
+          readOnly: true
+        risk:
+          allOf:
+          - $ref: '#/components/schemas/CheckpointRisk'
+          readOnly: true
+      required:
+      - distance_from_origin_miles
+      - estimated_arrival_time
+      - is_destination
+      - latitude
+      - longitude
+      - risk
+      - segment_length_miles
+      - sequence
+      - weather
+    CheckpointRisk:
+      type: object
+      properties:
+        risk_level:
+          type: string
+        risk_score:
+          type: integer
+          readOnly: true
+        base_risk_level:
+          type: string
+        wind_risk:
+          type: string
+          nullable: true
+        wind_risk_with_load:
+          type: string
+          nullable: true
+        rain_risk:
+          type: string
+          nullable: true
+        snow_risk:
+          type: string
+          nullable: true
+        load_rule_applied:
+          type: string
+          nullable: true
+        risk_basis:
+          type: array
+          items:
+            type: string
+        base_risk_basis:
+          type: array
+          items:
+            type: string
+      required:
+      - base_risk_basis
+      - base_risk_level
+      - load_rule_applied
+      - rain_risk
+      - risk_basis
+      - risk_level
+      - risk_score
+      - snow_risk
+      - wind_risk
+      - wind_risk_with_load
+    CheckpointWeather:
+      type: object
+      properties:
+        status:
+          type: string
+        available:
+          type: boolean
+          readOnly: true
+        forecast_time:
+          type: string
+          format: date-time
+          nullable: true
+        wind_speed_mph:
+          type: number
+          format: double
+          nullable: true
+        rain_inches_per_hour:
+          type: number
+          format: double
+          nullable: true
+        snow_inches_per_hour:
+          type: number
+          format: double
+          nullable: true
+        weather_code:
+          type: integer
+          nullable: true
+      required:
+      - available
+      - forecast_time
+      - rain_inches_per_hour
+      - snow_inches_per_hour
+      - status
+      - weather_code
+      - wind_speed_mph
+    ErrorEnvelope:
+      type: object
+      properties:
+        error:
+          type: object
+          additionalProperties: {}
+          description: '{''code'': str, ''message'': str, ''details'': object}'
+      required:
+      - error
+    HealthCheck:
+      type: object
+      properties:
+        status:
+          type: string
+        time:
+          type: string
+          format: date-time
+        database:
+          type: string
+        providers:
+          type: object
+          additionalProperties:
+            type: string
+        configured:
+          type: object
+          additionalProperties:
+            type: boolean
+        forecast_days:
+          type: integer
+      required:
+      - configured
+      - database
+      - forecast_days
+      - providers
+      - status
+      - time
+    Route:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        alternative_index:
+          type: integer
+        provider_route_id:
+          type: string
+        rank:
+          type: integer
+          nullable: true
+        is_recommended:
+          type: boolean
+        has_no_travel_conditions:
+          type: boolean
+        distance_miles:
+          type: number
+          format: double
+        duration_seconds:
+          type: number
+          format: double
+        duration_minutes:
+          type: number
+          format: double
+          readOnly: true
+        eta:
+          type: string
+          format: date-time
+        bounds: {}
+        geometry:
+          description: GeoJSON LineString with [longitude, latitude] pairs.
+        encoded_polyline:
+          type: string
+          description: Google encoded polyline (precision 5).
+        provider_summary: {}
+        risk_summary:
+          allOf:
+          - $ref: '#/components/schemas/RouteRiskSummary'
+          readOnly: true
+      required:
+      - alternative_index
+      - bounds
+      - distance_miles
+      - duration_minutes
+      - duration_seconds
+      - encoded_polyline
+      - eta
+      - geometry
+      - has_no_travel_conditions
+      - id
+      - is_recommended
+      - label
+      - provider_route_id
+      - provider_summary
+      - rank
+      - risk_summary
+    RouteCheckpointsEnvelope:
+      type: object
+      properties:
+        trip_id:
+          type: string
+          format: uuid
+        route_id:
+          type: string
+          format: uuid
+        checkpoint_count:
+          type: integer
+        checkpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/Checkpoint'
+      required:
+      - checkpoint_count
+      - checkpoints
+      - route_id
+      - trip_id
+    RouteDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        alternative_index:
+          type: integer
+        provider_route_id:
+          type: string
+        rank:
+          type: integer
+          nullable: true
+        is_recommended:
+          type: boolean
+        has_no_travel_conditions:
+          type: boolean
+        distance_miles:
+          type: number
+          format: double
+        duration_seconds:
+          type: number
+          format: double
+        duration_minutes:
+          type: number
+          format: double
+          readOnly: true
+        eta:
+          type: string
+          format: date-time
+        bounds: {}
+        geometry:
+          description: GeoJSON LineString with [longitude, latitude] pairs.
+        encoded_polyline:
+          type: string
+          description: Google encoded polyline (precision 5).
+        provider_summary: {}
+        risk_summary:
+          allOf:
+          - $ref: '#/components/schemas/RouteRiskSummary'
+          readOnly: true
+        checkpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/Checkpoint'
+          readOnly: true
+      required:
+      - alternative_index
+      - bounds
+      - checkpoints
+      - distance_miles
+      - duration_minutes
+      - duration_seconds
+      - encoded_polyline
+      - eta
+      - geometry
+      - has_no_travel_conditions
+      - id
+      - is_recommended
+      - label
+      - provider_route_id
+      - provider_summary
+      - rank
+      - risk_summary
+    RouteRiskEnvelope:
+      type: object
+      properties:
+        trip_id:
+          type: string
+          format: uuid
+        route_id:
+          type: string
+          format: uuid
+        risk_summary:
+          $ref: '#/components/schemas/RouteRiskSummary'
+      required:
+      - risk_summary
+      - route_id
+      - trip_id
+    RouteRiskSummary:
+      type: object
+      properties:
+        risk_miles:
+          type: object
+          additionalProperties:
+            type: number
+            format: double
+        checkpoint_counts:
+          type: object
+          additionalProperties:
+            type: integer
+        total_checkpoints:
+          type: integer
+        average_risk_score:
+          type: number
+          format: double
+        max_risk_level:
+          type: string
+        max_risk_score:
+          type: integer
+          readOnly: true
+        total_distance_miles:
+          type: number
+          format: double
+        duration_seconds:
+          type: number
+          format: double
+        duration_minutes:
+          type: number
+          format: double
+          readOnly: true
+        eta:
+          type: string
+          format: date-time
+        weather_data_complete:
+          type: boolean
+        missing_weather_checkpoints:
+          type: integer
+        load_rule_adjusted_checkpoints:
+          type: integer
+        total_represented_miles:
+          type: number
+          format: double
+      required:
+      - average_risk_score
+      - checkpoint_counts
+      - duration_minutes
+      - duration_seconds
+      - eta
+      - load_rule_adjusted_checkpoints
+      - max_risk_level
+      - max_risk_score
+      - missing_weather_checkpoints
+      - risk_miles
+      - total_checkpoints
+      - total_distance_miles
+      - total_represented_miles
+      - weather_data_complete
+    TripCreateRequest:
+      type: object
+      properties:
+        origin:
+          oneOf:
+          - type: string
+            description: Address or place name to geocode.
+          - type: object
+            required:
+            - latitude
+            - longitude
+            properties:
+              latitude:
+                type: number
+                minimum: -90
+                maximum: 90
+              longitude:
+                type: number
+                minimum: -180
+                maximum: 180
+              label:
+                type: string
+                maxLength: 255
+          description: Origin address string, or object {latitude, longitude, label?}.
+        destination:
+          oneOf:
+          - type: string
+            description: Address or place name to geocode.
+          - type: object
+            required:
+            - latitude
+            - longitude
+            properties:
+              latitude:
+                type: number
+                minimum: -90
+                maximum: 90
+              longitude:
+                type: number
+                minimum: -180
+                maximum: 180
+              label:
+                type: string
+                maxLength: 255
+          description: Destination address string, or object {latitude, longitude,
+            label?}.
+        departure_time:
+          type: string
+          format: date-time
+          description: Departure time as ISO 8601 with timezone, e.g. 2026-12-29T14:00:00Z.
+        load_weight_lbs:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+          description: Truck load weight in pounds (greater than 0).
+        checkpoint_interval_miles:
+          type: integer
+          default: 25
+          description: 'Distance between checkpoints: 10, 25 or 50 miles (default
+            25).'
+      required:
+      - departure_time
+      - destination
+      - load_weight_lbs
+      - origin
+    TripDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+        origin:
+          allOf:
+          - $ref: '#/components/schemas/TripLocation'
+          readOnly: true
+        destination:
+          allOf:
+          - $ref: '#/components/schemas/TripLocation'
+          readOnly: true
+        departure_time:
+          type: string
+          format: date-time
+        load_weight_lbs:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: -100000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        checkpoint_interval_miles:
+          type: integer
+        recommendation_status:
+          type: string
+        recommended_route_id:
+          type: string
+          nullable: true
+          readOnly: true
+        recommended_route_label:
+          type: string
+          nullable: true
+          readOnly: true
+        route_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteDetail'
+          readOnly: true
+        recommendation:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        providers: {}
+        analysis_metadata: {}
+        assumptions:
+          type: array
+          items: {}
+          readOnly: true
+        methodology_version:
+          type: string
+          readOnly: true
+      required:
+      - analysis_metadata
+      - assumptions
+      - checkpoint_interval_miles
+      - created_at
+      - departure_time
+      - destination
+      - id
+      - load_weight_lbs
+      - methodology_version
+      - origin
+      - providers
+      - recommendation
+      - recommendation_status
+      - recommended_route_id
+      - recommended_route_label
+      - route_count
+      - routes
+      - status
+      - updated_at
+    TripList:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+        origin:
+          allOf:
+          - $ref: '#/components/schemas/TripLocation'
+          readOnly: true
+        destination:
+          allOf:
+          - $ref: '#/components/schemas/TripLocation'
+          readOnly: true
+        departure_time:
+          type: string
+          format: date-time
+        load_weight_lbs:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: -100000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        checkpoint_interval_miles:
+          type: integer
+        recommendation_status:
+          type: string
+        recommended_route_id:
+          type: string
+          nullable: true
+          readOnly: true
+        recommended_route_label:
+          type: string
+          nullable: true
+          readOnly: true
+        route_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - checkpoint_interval_miles
+      - created_at
+      - departure_time
+      - destination
+      - id
+      - load_weight_lbs
+      - origin
+      - recommendation_status
+      - recommended_route_id
+      - recommended_route_label
+      - route_count
+      - status
+      - updated_at
+    TripLocation:
+      type: object
+      properties:
+        query:
+          type: string
+          nullable: true
+          description: Original address query, if geocoded.
+        label:
+          type: string
+        latitude:
+          type: number
+          format: double
+        longitude:
+          type: number
+          format: double
+        geocoded:
+          type: boolean
+      required:
+      - geocoded
+      - label
+      - latitude
+      - longitude
+      - query
+    TripRecommendationEnvelope:
+      type: object
+      properties:
+        trip_id:
+          type: string
+          format: uuid
+        recommendation: {}
+      required:
+      - recommendation
+      - trip_id
+    TripRoutes:
+      type: object
+      properties:
+        trip_id:
+          type: string
+          format: uuid
+        route_count:
+          type: integer
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Route'
+      required:
+      - route_count
+      - routes
+      - trip_id

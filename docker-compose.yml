@@ -1,0 +1,95 @@
+name: weather-truck-routing
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: weather-truck-routing-backend:local
+    restart: unless-stopped
+    environment:
+      # Django
+      DJANGO_SETTINGS_MODULE: "${DJANGO_SETTINGS_MODULE:-config.settings.development}"
+      SECRET_KEY: "${SECRET_KEY:-django-insecure-development-only-key}"
+      DEBUG: "${DEBUG:-False}"
+      ALLOWED_HOSTS: "${ALLOWED_HOSTS:-localhost,127.0.0.1,backend}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      SQLITE_PATH: /app/data/db.sqlite3
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173}"
+      CORS_ALLOW_ALL_ORIGINS: "${CORS_ALLOW_ALL_ORIGINS:-False}"
+      CACHE_DEFAULT_TIMEOUT_SECONDS: "${CACHE_DEFAULT_TIMEOUT_SECONDS:-300}"
+      API_THROTTLE_RATE: "${API_THROTTLE_RATE:-120/min}"
+      # Production-only hardening (used when DJANGO_SETTINGS_MODULE=config.settings.production)
+      SECURE_SSL_REDIRECT: "${SECURE_SSL_REDIRECT:-False}"
+      SECURE_HSTS_SECONDS: "${SECURE_HSTS_SECONDS:-3600}"
+      # Routing: OpenRouteService (HeiGIT)
+      ROUTING_PROVIDER: "${ROUTING_PROVIDER:-openrouteservice}"
+      ORS_API_KEY: "${ORS_API_KEY:-}"
+      ORS_BASE_URL: "${ORS_BASE_URL:-https://api.heigit.org}"
+      ORS_PROFILE: "${ORS_PROFILE:-driving-hgv}"
+      ORS_ALTERNATIVE_TARGET_COUNT: "${ORS_ALTERNATIVE_TARGET_COUNT:-3}"
+      ORS_ALTERNATIVE_WEIGHT_FACTOR: "${ORS_ALTERNATIVE_WEIGHT_FACTOR:-1.4}"
+      ORS_ALTERNATIVE_SHARE_FACTOR: "${ORS_ALTERNATIVE_SHARE_FACTOR:-0.6}"
+      # Geocoding: Photon (HeiGIT) or Nominatim (keyless)
+      GEOCODING_PROVIDER: "${GEOCODING_PROVIDER:-photon}"
+      PHOTON_BASE_URL: "${PHOTON_BASE_URL:-https://api.heigit.org/photon/v1}"
+      PHOTON_API_KEY: "${PHOTON_API_KEY:-}"
+      NOMINATIM_BASE_URL: "${NOMINATIM_BASE_URL:-https://nominatim.openstreetmap.org}"
+      GEOCODING_USER_AGENT: "${GEOCODING_USER_AGENT:-weather-truck-routing-assessment/1.0 (contact@example.com)}"
+      GEOCODING_LANGUAGE: "${GEOCODING_LANGUAGE:-en}"
+      GEOCODING_CACHE_TTL_SECONDS: "${GEOCODING_CACHE_TTL_SECONDS:-86400}"
+      # Weather: Open-Meteo
+      WEATHER_PROVIDER: "${WEATHER_PROVIDER:-open_meteo}"
+      OPEN_METEO_BASE_URL: "${OPEN_METEO_BASE_URL:-https://api.open-meteo.com/v1}"
+      OPEN_METEO_API_KEY: "${OPEN_METEO_API_KEY:-}"
+      WEATHER_FORECAST_DAYS: "${WEATHER_FORECAST_DAYS:-16}"
+      OPEN_METEO_REQUEST_BATCH_SIZE: "${OPEN_METEO_REQUEST_BATCH_SIZE:-50}"
+      WEATHER_OBSERVATION_CACHE_TTL_MINUTES: "${WEATHER_OBSERVATION_CACHE_TTL_MINUTES:-60}"
+      WEATHER_COORDINATE_PRECISION: "${WEATHER_COORDINATE_PRECISION:-3}"
+      # External HTTP behaviour
+      EXTERNAL_HTTP_TIMEOUT_SECONDS: "${EXTERNAL_HTTP_TIMEOUT_SECONDS:-20}"
+      EXTERNAL_HTTP_CONNECT_TIMEOUT_SECONDS: "${EXTERNAL_HTTP_CONNECT_TIMEOUT_SECONDS:-5}"
+      EXTERNAL_HTTP_MAX_RETRIES: "${EXTERNAL_HTTP_MAX_RETRIES:-2}"
+      EXTERNAL_HTTP_BACKOFF_SECONDS: "${EXTERNAL_HTTP_BACKOFF_SECONDS:-0.5}"
+      EXTERNAL_HTTP_MAX_RETRY_AFTER_SECONDS: "${EXTERNAL_HTTP_MAX_RETRY_AFTER_SECONDS:-3}"
+      # Heatmap corridor sampling
+      HEATMAP_SAMPLE_SPACING_MILES: "${HEATMAP_SAMPLE_SPACING_MILES:-25}"
+      HEATMAP_LATERAL_OFFSET_MILES: "${HEATMAP_LATERAL_OFFSET_MILES:-25}"
+      HEATMAP_MAX_CORRIDOR_CELLS: "${HEATMAP_MAX_CORRIDOR_CELLS:-400}"
+      BUILD_HEATMAP_ON_TRIP_CREATE: "${BUILD_HEATMAP_ON_TRIP_CREATE:-True}"
+      # Gunicorn (SQLite is happiest with a small worker/thread pool)
+      GUNICORN_WORKERS: "${GUNICORN_WORKERS:-2}"
+      GUNICORN_THREADS: "${GUNICORN_THREADS:-4}"
+      GUNICORN_TIMEOUT: "${GUNICORN_TIMEOUT:-180}"
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - backend_data:/app/data
+    networks:
+      - spotter
+
+  frontend:
+    build:
+      context: ./Frontend
+      dockerfile: Dockerfile
+      args:
+        # Relative default: nginx proxies /api/ to the backend container.
+        # Set to an absolute URL (for example http://localhost:8000/api/v1)
+        # if the frontend should call the backend directly from the browser.
+        VITE_API_BASE_URL: "${VITE_API_BASE_URL:-/api/v1}"
+    image: weather-truck-routing-frontend:local
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    networks:
+      - spotter
+
+volumes:
+  backend_data:
+
+networks:
+  spotter:
+    driver: bridge
