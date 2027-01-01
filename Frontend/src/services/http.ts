@@ -42,11 +42,11 @@ function defaultHttpMessage(status: number): string {
     case 429:
       return "Too many requests. Please wait a moment and try again.";
     case 502:
-      return "An upstream provider returned an invalid response.";
+      return "The backend API is temporarily unavailable. Please try again shortly.";
     case 503:
       return "A required service is temporarily unavailable.";
     case 504:
-      return "An upstream provider timed out.";
+      return "The backend API did not respond in time. Please try again.";
     default:
       return `The API request failed with status ${status}.`;
   }
