@@ -104,12 +104,17 @@ recreates the backend with the new values.
 Compose stack (ports, Django, CORS, routing, geocoding, weather, heatmap, gunicorn).
 
 - Copy it to `.env`; **never commit `.env`** (it is git-ignored).
-- `ORS_API_KEY` is the only value needed for live trip analysis. Get a free key at
+- `ORS_API_KEY` is the recommended value for live trip analysis. Get a free key at
   <https://account.heigit.org>. It is used for both OpenRouteService routing and Photon
   geocoding by default. Open-Meteo weather needs no key on its public non-commercial
   endpoint.
-- If `ORS_API_KEY` is empty, the app still starts and the UI loads, but submitting a trip
-  fails with a clear provider-configuration error from the backend.
+- For a keyless demo/development setup, set `ROUTING_PROVIDER=osrm` and
+  `GEOCODING_PROVIDER=nominatim` (both default to keyless public endpoints). The public
+  OSRM demo server is shared infrastructure and is not intended for production traffic;
+  set `GEOCODING_USER_AGENT` to a descriptive value with contact details for Nominatim.
+- If the selected providers are not configured (for example `ORS_API_KEY` is empty while
+  `ROUTING_PROVIDER=openrouteservice`), the app still starts and the UI loads, but
+  submitting a trip fails with a clear provider-configuration error from the backend.
 - For local runs outside Docker, copy `backend/.env.example` → `backend/.env` and
   `Frontend/.env.example` → `Frontend/.env`; see the sub-project READMEs for details.
 
@@ -145,7 +150,7 @@ notes.
 ## Tests
 
 ```bash
-# Backend test suite (Django test runner, 205 tests)
+# Backend test suite (Django test runner)
 cd backend
 python manage.py test
 
@@ -176,7 +181,7 @@ production build is type-checked and bundled by Vite.
 │   ├── config/               # settings (base / development / production / test), urls, wsgi
 │   └── apps/
 │       ├── core/             # health check, errors, middleware, logging, pagination
-│       ├── routing/          # OpenRouteService adapter
+│       ├── routing/          # routing providers (OpenRouteService, OSRM) + geocoders
 │       ├── weather/          # Open-Meteo, corridor sampling, heatmap
 │       ├── risk_engine/      # wind / rain / snow / load rules and aggregation
 │       ├── recommendations/  # route ranking

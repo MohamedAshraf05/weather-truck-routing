@@ -8,6 +8,7 @@ from apps.core.exceptions import ProviderConfigurationError
 from apps.routing.services.providers.base import GeocodingProvider, RoutingProvider
 from apps.routing.services.providers.nominatim import NominatimGeocodingProvider
 from apps.routing.services.providers.openrouteservice import OpenRouteServiceRoutingProvider
+from apps.routing.services.providers.osrm import OsrmRoutingProvider
 from apps.routing.services.providers.photon import PhotonGeocodingProvider
 
 
@@ -21,6 +22,11 @@ def get_routing_provider() -> RoutingProvider:
             target_count=settings.ORS_ALTERNATIVE_TARGET_COUNT,
             weight_factor=settings.ORS_ALTERNATIVE_WEIGHT_FACTOR,
             share_factor=settings.ORS_ALTERNATIVE_SHARE_FACTOR,
+        )
+    if name == OsrmRoutingProvider.name:
+        return OsrmRoutingProvider(
+            base_url=settings.OSRM_BASE_URL,
+            profile=settings.OSRM_PROFILE,
         )
     raise ProviderConfigurationError(name, f"Unsupported routing provider '{name}'.")
 

@@ -228,13 +228,15 @@ All settings are read from environment variables (or `backend/.env`). The author
 
 | Variable | Default | Notes |
 |---|---|---|
-| `ROUTING_PROVIDER` | `openrouteservice` | Only supported routing provider currently |
-| `ORS_API_KEY` | empty | **Required for routing and for Photon geocoding.** Sent in the `Authorization` header; never logged or returned |
+| `ROUTING_PROVIDER` | `openrouteservice` | `openrouteservice` (keyed) or `osrm` (keyless; public demo server or self-hosted) |
+| `ORS_API_KEY` | empty | **Required when routing is `openrouteservice`, and for Photon geocoding.** Sent in the `Authorization` header; never logged or returned |
 | `ORS_BASE_URL` | `https://api.heigit.org` | HeiGIT host; legacy `api.openrouteservice.org` was shut down on 2026-11-24 |
 | `ORS_PROFILE` | `driving-hgv` | OpenRouteService routing profile |
 | `ORS_ALTERNATIVE_TARGET_COUNT` | `3` | Clamped to `1..3`; includes the primary route |
 | `ORS_ALTERNATIVE_WEIGHT_FACTOR` | `1.4` | Alternative route search parameter (`weight_factor`) |
 | `ORS_ALTERNATIVE_SHARE_FACTOR` | `0.6` | Alternative route search parameter (`share_factor`) |
+| `OSRM_BASE_URL` | `https://router.project-osrm.org` | OSRM base URL (used when `ROUTING_PROVIDER=osrm`); public demo server is not for production traffic |
+| `OSRM_PROFILE` | `driving` | OSRM routing profile |
 | `GEOCODING_PROVIDER` | `photon` | `photon` or `nominatim` |
 | `PHOTON_BASE_URL` | `https://api.heigit.org/photon/v1` | Photon API base URL |
 | `PHOTON_API_KEY` | falls back to `ORS_API_KEY` | Photon uses the same HeiGIT key |
@@ -827,7 +829,7 @@ curl -sS http://127.0.0.1:8000/api/v1/health/
   "time": "2026-12-29T13:00:00.000000Z",
   "database": "ok",
   "providers": {"routing": "openrouteservice", "geocoding": "photon", "weather": "open_meteo"},
-  "configured": {"routing_api_key": true, "geocoding_api_key": true, "weather_api_key": false},
+  "configured": {"routing_api_key": true, "geocoding_api_key": true, "weather_api_key": true},
   "forecast_days": 16
 }
 ```
@@ -876,6 +878,14 @@ connect timeout 5 s, read timeout 20 s by default; transient failures (timeouts,
 - **No fabrication:** route features are validated (GeoJSON LineString, finite valid WGS84 coordinates, positive distance/duration). Duplicate geometries are removed and recorded as a limitation. If fewer routes than requested come back, the actual number is returned and the shortfall is recorded; routes are never copied or invented to reach three.
 - **Units:** ORS returns meters and seconds; the adapter converts distance to miles and keeps duration in seconds.
 - **Swap-ability:** `apps.routing.services.providers.registry.get_routing_provider` is the single factory; business code depends only on `RoutingProvider`/`RoutingResult`/`RouteAlternative`.
+
+### Routing — OSRM (keyless alternative)
+
+- **When to use:** set `ROUTING_PROVIDER=osrm` to run without an ORS key. The default `OSRM_BASE_URL=https://router.project-osrm.org` is the public demo server (shared infrastructure, car profile, no SLA, not for production traffic); point `OSRM_BASE_URL` at a self-hosted OSRM instance for production.
+- **Configured endpoint:** `GET {OSRM_BASE_URL}/route/v1/{OSRM_PROFILE}/{origin_lon},{origin_lat};{dest_lon},{dest_lat}?overview=full&geometries=geojson&steps=false&alternatives={1..3|false}`.
+- **Alternatives:** requests up to 3 routes (`alternatives=3`; `false` when one route is requested). The public demo server may return fewer alternatives depending on the road network; duplicates are removed and the actual count plus any shortfall is recorded in `analysis_metadata.provider_limitations`. Routes are never fabricated.
+- **Units and validation:** OSRM returns meters and seconds; the adapter converts distance to miles and validates GeoJSON LineString geometry, finite coordinates, and positive distance/duration exactly like the ORS adapter.
+- **Health:** keyless OSRM, Nominatim and public Open-Meteo are reported as configured (`true`) by `/api/v1/health/`; ORS and Photon report whether their key is present.
 
 ### Geocoding — Photon (default) or Nominatim
 
@@ -1161,7 +1171,7 @@ Coverage map:
 |---|---|
 | `apps/risk_engine/tests/test_rules.py` | Every wind/rain/snow classification and exact boundary; load rules at exact and just-over thresholds, any load ≥55, rule never reduces risk, load rules do not alter rain/snow; A1 combination and basis; missing weather assessment; distance-weighted aggregation and Voronoi weights |
 | `apps/recommendations/tests/test_recommendation.py` | Lexicographic priority order, travel time never outweighing safety, rounding precision, deterministic tie-break, all-No-Travel `no_safe_route`, rankings/comparisons/reasons |
-| `apps/routing/tests/test_openrouteservice.py`, `test_routing_service.py` | ORS request body/alternatives params, target clamping, 100 km alternatives fallback + limitation, duplicate removal, malformed geometry, no fabricated routes, provider errors |
+| `apps/routing/tests/test_openrouteservice.py`, `test_osrm.py`, `test_routing_service.py` | ORS/OSRM request params, target clamping, ORS 100 km fallback + limitation, duplicate removal, malformed geometry, no fabricated routes, provider errors |
 | `apps/routing/tests/test_geocoding.py`, `test_route_processing.py`, `test_checkpoint_service.py` | Photon/Nominatim parsing, geocoding cache and errors; haversine/interpolation/polyline; checkpoint placement, ETAs, destination handling, no duplicates, weights sum to distance |
 | `apps/weather/tests/test_open_meteo.py`, `test_weather_service.py`, `test_corridor_heatmap.py` | Open-Meteo request/response parsing, single vs list payloads, unit conversions, missing values remain None, unmatched counts/units errors; DB cache freshness/TTL, horizon cap, nearest-slot tie-to-later, one-hour matching gap, batched dedupe; corridor sampling/dedupe/cap, 0–48h persistence, hours beyond the returned provider horizon stored as unavailable, heatmap/forecast payloads and lazy build |
 | `apps/core/tests/test_http.py`, `test_operations_endpoints.py` | Retry/backoff/Retry-After/timeouts, no credentials in messages, health check flags, schema paths, Swagger/Redoc, JSON 404 envelope |
@@ -1184,7 +1194,7 @@ The live schema is also served at `/api/schema/`. The `--validate` run completes
 
 ### External services and account requirements
 
-- **OpenRouteService API key is required** for routing (`ORS_API_KEY`) and for the default Photon geocoder (same HeiGIT key via `PHOTON_API_KEY` or fallback to `ORS_API_KEY`). Without it, trip creation fails with `503 provider_not_configured` and the health endpoint reports `configured.routing_api_key: false`. No real API key was available in the development environment, so live provider calls were not exercised; the provider adapters are covered by mocked HTTP/unit tests.
+- **OpenRouteService API key is required** when `ROUTING_PROVIDER=openrouteservice` (the default) for routing (`ORS_API_KEY`) and for the default Photon geocoder (same HeiGIT key via `PHOTON_API_KEY` or fallback to `ORS_API_KEY`). Without it, trip creation fails with `503 provider_not_configured` and the health endpoint reports `configured.routing_api_key: false`. For keyless local demos, `ROUTING_PROVIDER=osrm` with `GEOCODING_PROVIDER=nominatim` uses public keyless services; the OSRM demo server has no SLA and is not for production, and OSRM does not model truck-specific restrictions. The provider adapters are covered by mocked HTTP/unit tests.
 - **OpenRouteService hosted alternative limit:** public hosted alternative routing only works for trips of roughly 100 km or less. Longer trips receive only the primary route, with the reason recorded in `analysis_metadata.provider_limitations`. OpenRouteService also caps `target_count` at 3 including the primary route, so three alternatives is the maximum. Shorter trips can still return one or two routes depending on the provider's road network; the API reports the actual count and never duplicates routes.
 - **ORS host dependency:** the backend targets the current HeiGIT host (`https://api.heigit.org`) because `api.openrouteservice.org` was shut down on 2026-11-24. If HeiGIT changes its API path or auth scheme, update `apps/routing/services/providers/openrouteservice.py` and the related base URLs in settings.
 - **Photon / Nominatim:** Photon depends on the HeiGIT key and the current `/photon/v1` path; old Pelias paths are deprecated. Nominatim is keyless but subject to the OSM usage policy, requires a descriptive `User-Agent` with real contact details, and has no SLA — use caching and low request rates. Geocoding ambiguity is resolved by taking the top result; users should supply a more specific address or coordinates for ambiguous places.

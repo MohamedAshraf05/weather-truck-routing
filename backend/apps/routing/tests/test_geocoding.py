@@ -255,6 +255,18 @@ class ProviderRegistryTests(TestCase):
         with override_settings(GEOCODING_PROVIDER="nominatim"):
             self.assertIsInstance(get_geocoding_provider(), NominatimGeocodingProvider)
 
+        from apps.routing.services.providers import OsrmRoutingProvider
+
+        with override_settings(
+            ROUTING_PROVIDER="osrm",
+            OSRM_BASE_URL="http://osrm.internal:5000/",
+            OSRM_PROFILE="driving",
+        ):
+            routing = get_routing_provider()
+            self.assertIsInstance(routing, OsrmRoutingProvider)
+            self.assertEqual(routing._base_url, "http://osrm.internal:5000")
+            self.assertEqual(routing._profile, "driving")
+
     def test_unsupported_provider_raises_configuration_error(self):
         with override_settings(GEOCODING_PROVIDER="unknown"):
             with self.assertRaises(ProviderConfigurationError):

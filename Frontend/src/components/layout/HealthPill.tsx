@@ -112,7 +112,7 @@ export function HealthPill() {
                                 : "bg-[#fff2df] text-[#8a5410]"
                             }`}
                           >
-                            {configured ? "key set" : "key missing"}
+                            {configured ? "ready" : "missing"}
                           </span>
                         </span>
                       </li>
@@ -121,7 +121,7 @@ export function HealthPill() {
                 </div>
                 <p className="border-t border-[#e6eeeb] pt-2 text-[11px] leading-relaxed text-muted">
                   Forecast window: {health.forecast_days} days. Trip analysis and live weather
-                  require configured provider keys on the backend.
+                  require each provider to be configured on the backend.
                 </p>
               </div>
             ) : null}

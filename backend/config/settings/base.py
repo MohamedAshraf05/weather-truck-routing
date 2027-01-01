@@ -253,8 +253,10 @@ EXTERNAL_HTTP_MAX_RETRIES = env_int("EXTERNAL_HTTP_MAX_RETRIES", 2)
 EXTERNAL_HTTP_BACKOFF_SECONDS = env_float("EXTERNAL_HTTP_BACKOFF_SECONDS", 0.5)
 EXTERNAL_HTTP_MAX_RETRY_AFTER_SECONDS = env_float("EXTERNAL_HTTP_MAX_RETRY_AFTER_SECONDS", 3.0)
 
-# Routing: OpenRouteService (HeiGIT).  The legacy api.openrouteservice.org host
-# was shut down on 2026-11-24; the current host is api.heigit.org.
+# Routing: OpenRouteService (HeiGIT) by default, or OSRM (keyless; public demo
+# server or self-hosted) for environments without an ORS key.
+# The legacy api.openrouteservice.org host was shut down on 2026-11-24; the
+# current ORS host is api.heigit.org.
 ROUTING_PROVIDER = os.environ.get("ROUTING_PROVIDER", "openrouteservice")
 ORS_API_KEY = os.environ.get("ORS_API_KEY", "")
 ORS_BASE_URL = os.environ.get("ORS_BASE_URL", "https://api.heigit.org").rstrip("/")
@@ -262,6 +264,8 @@ ORS_PROFILE = os.environ.get("ORS_PROFILE", "driving-hgv")
 ORS_ALTERNATIVE_TARGET_COUNT = min(3, env_int("ORS_ALTERNATIVE_TARGET_COUNT", 3))
 ORS_ALTERNATIVE_WEIGHT_FACTOR = env_float("ORS_ALTERNATIVE_WEIGHT_FACTOR", 1.4)
 ORS_ALTERNATIVE_SHARE_FACTOR = env_float("ORS_ALTERNATIVE_SHARE_FACTOR", 0.6)
+OSRM_BASE_URL = os.environ.get("OSRM_BASE_URL", "https://router.project-osrm.org").rstrip("/")
+OSRM_PROFILE = os.environ.get("OSRM_PROFILE", "driving")
 
 # Geocoding: Photon (HeiGIT, uses the same key as ORS) or Nominatim (keyless).
 GEOCODING_PROVIDER = os.environ.get("GEOCODING_PROVIDER", "photon")

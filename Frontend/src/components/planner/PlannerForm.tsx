@@ -556,7 +556,7 @@ export function PlannerForm({ initialForm, onCreated, compact = false }: Planner
           <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#f3dfb9] bg-[#fffaf0] px-3 py-2.5 text-xs leading-relaxed text-[#7d5712]">
             <AlertCircle size={14} className="mt-0.5 shrink-0" />
             <span>
-              The backend reports missing API keys for{" "}
+              The backend reports missing configuration for{" "}
               <span className="font-semibold">{missingKeys.join(", ")}</span>. Trip analysis needs
               those providers configured in the backend environment before live requests can
               succeed.

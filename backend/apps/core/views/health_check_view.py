@@ -42,6 +42,21 @@ class HealthCheckView(APIView):
         except Exception:  # pragma: no cover - defensive probe
             database_ok = False
 
+        # "configured" reports whether each active provider is ready to use.
+        # Keyless providers (OSRM, Nominatim, public Open-Meteo) are configured
+        # without credentials; ORS and Photon require an API key.
+        routing_configured = (
+            bool(settings.ORS_API_KEY)
+            if settings.ROUTING_PROVIDER == "openrouteservice"
+            else settings.ROUTING_PROVIDER == "osrm"
+        )
+        geocoding_configured = (
+            bool(settings.PHOTON_API_KEY)
+            if settings.GEOCODING_PROVIDER == "photon"
+            else settings.GEOCODING_PROVIDER == "nominatim"
+        )
+        weather_configured = settings.WEATHER_PROVIDER == "open_meteo"
+
         payload = {
             "status": "ok" if database_ok else "degraded",
             "time": to_iso_utc(utcnow()),
@@ -52,13 +67,9 @@ class HealthCheckView(APIView):
                 "weather": settings.WEATHER_PROVIDER,
             },
             "configured": {
-                "routing_api_key": bool(settings.ORS_API_KEY),
-                "geocoding_api_key": bool(
-                    settings.PHOTON_API_KEY if settings.GEOCODING_PROVIDER == "photon" else True
-                ),
-                "weather_api_key": bool(settings.OPEN_METEO_API_KEY)
-                if settings.WEATHER_PROVIDER == "open_meteo"
-                else True,
+                "routing_api_key": routing_configured,
+                "geocoding_api_key": geocoding_configured,
+                "weather_api_key": weather_configured,
             },
             "forecast_days": settings.WEATHER_FORECAST_DAYS,
         }

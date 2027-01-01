@@ -19,10 +19,46 @@ class OperationsEndpointTests(TestCase):
         )
         self.assertTrue(payload["configured"]["routing_api_key"])
         self.assertTrue(payload["configured"]["geocoding_api_key"])
-        self.assertFalse(payload["configured"]["weather_api_key"])
+        # The public Open-Meteo endpoint is keyless, so it is ready without a key.
+        self.assertTrue(payload["configured"]["weather_api_key"])
         # Secrets are never echoed.
         self.assertNotIn("secret-ors-key", response.content.decode())
         self.assertIn("X-Request-ID", response)
+
+    def test_health_check_reports_keyless_providers_as_configured(self):
+        with override_settings(
+            ROUTING_PROVIDER="osrm",
+            ORS_API_KEY="",
+            GEOCODING_PROVIDER="nominatim",
+            PHOTON_API_KEY="",
+            WEATHER_PROVIDER="open_meteo",
+            OPEN_METEO_API_KEY="",
+        ):
+            response = self.client.get("/api/v1/health/")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(
+            payload["providers"],
+            {"routing": "osrm", "geocoding": "nominatim", "weather": "open_meteo"},
+        )
+        self.assertEqual(
+            payload["configured"],
+            {"routing_api_key": True, "geocoding_api_key": True, "weather_api_key": True},
+        )
+
+    def test_health_check_reports_missing_ors_and_photon_keys(self):
+        with override_settings(
+            ROUTING_PROVIDER="openrouteservice",
+            ORS_API_KEY="",
+            GEOCODING_PROVIDER="photon",
+            PHOTON_API_KEY="",
+            WEATHER_PROVIDER="open_meteo",
+        ):
+            response = self.client.get("/api/v1/health/")
+        payload = response.json()
+        self.assertFalse(payload["configured"]["routing_api_key"])
+        self.assertFalse(payload["configured"]["geocoding_api_key"])
+        self.assertTrue(payload["configured"]["weather_api_key"])
 
     def test_openapi_schema_is_valid_and_contains_endpoints(self):
         response = self.client.get("/api/schema/")
